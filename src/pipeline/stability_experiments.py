@@ -41,226 +41,6 @@ PRESERVATION_JACCARD_THRESHOLD = 0.5
 FIGURES = OUTPUT / "figures"
 
 
-def _module_matches(reference: pd.Series, observed: pd.Series) -> dict[str, str | None]:
-    """One-to-one maximum-Jaccard mapping from observed modules to full modules."""
-    from scipy.optimize import linear_sum_assignment
-
-    reference_modules = sorted(set(reference) - {"M0"})
-    observed_modules = sorted(set(observed) - {"M0"})
-    if not reference_modules or not observed_modules:
-        return {}
-    ref_sets = {module: set(reference.index[reference == module]) for module in reference_modules}
-    obs_sets = {module: set(observed.index[observed == module]) for module in observed_modules}
-    scores = np.zeros((len(reference_modules), len(observed_modules)), dtype=np.float64)
-    for i, ref_module in enumerate(reference_modules):
-        for j, obs_module in enumerate(observed_modules):
-            union = ref_sets[ref_module] | obs_sets[obs_module]
-            scores[i, j] = len(ref_sets[ref_module] & obs_sets[obs_module]) / len(union) if union else 0.0
-    rows, columns = linear_sum_assignment(-scores)
-    mapping = {module: None for module in observed_modules}
-    for row, column in zip(rows, columns):
-        mapping[observed_modules[column]] = reference_modules[row]
-    return mapping
-
-
-def _preservation_rows(
-    repeat: int,
-    split: str,
-    reference: pd.Series,
-    observed: pd.Series,
-    mapping: dict[str, str | None],
-) -> tuple[list[dict[str, Any]], pd.Series]:
-    rows: list[dict[str, Any]] = []
-    observed_modules = sorted(set(observed) - {"M0"})
-    for ref_module in sorted(set(reference) - {"M0"}, key=lambda value: int(value[1:])):
-        reference_genes = set(reference.index[reference == ref_module])
-        matched = next((module for module, target in mapping.items() if target == ref_module), None)
-        if matched is None:
-            overlap = 0
-            jaccard = precision = recall = 0.0
-            observed_size = 0
-        else:
-            observed_genes = set(observed.index[observed == matched])
-            overlap = len(reference_genes & observed_genes)
-            union = reference_genes | observed_genes
-            jaccard = overlap / len(union) if union else 1.0
-            precision = overlap / len(observed_genes) if observed_genes else 0.0
-            recall = overlap / len(reference_genes) if reference_genes else 0.0
-            observed_size = len(observed_genes)
-        rows.append({
-            "repeat": repeat,
-            "split": split,
-            "full_module_id": ref_module,
-            "matched_split_module_id": matched,
-            "full_module_size": len(reference_genes),
-            "split_module_size": observed_size,
-            "overlap_genes": overlap,
-            "jaccard": float(jaccard),
-            "precision": float(precision),
-            "recall": float(recall),
-            "preserved_jaccard_ge_0_5": bool(jaccard >= PRESERVATION_JACCARD_THRESHOLD),
-        })
-    mapped_labels = observed.map(
-        lambda module: mapping.get(module) if module != "M0" else "M0"
-    ).fillna("UNMATCHED")
-    return rows, mapped_labels
-
-
-def _within_module_degree(edges: pd.DataFrame, labels: pd.Series) -> dict[str, int]:
-    degree: Counter[str] = Counter()
-    positive = edges.loc[edges["r"] >= THRESHOLD]
-    for row in positive.itertuples(index=False):
-        module_a = labels.loc[str(row.gene_1)]
-        module_b = labels.loc[str(row.gene_2)]
-        if module_a == module_b and module_a != "M0":
-            degree[str(row.gene_1)] += 1
-            degree[str(row.gene_2)] += 1
-    return dict(degree)
-
-
-def _hub_rows(
-    repeat: int,
-    split: str,
-    reference_membership: pd.DataFrame,
-    observed: pd.Series,
-    mapping: dict[str, str | None],
-    edges: pd.DataFrame,
-) -> list[dict[str, Any]]:
-    degree = _within_module_degree(edges, observed)
-    result = []
-    ref_index = reference_membership.set_index("gene_id")
-    for ref_module in sorted(set(reference_membership["module_id"]) - {"M0"}, key=lambda value: int(value[1:])):
-        reference_hubs = set(
-            ref_index.loc[ref_index["module_id"] == ref_module]
-            .sort_values(["within_module_degree", "gene_id"], ascending=[False, True], kind="mergesort")
-            .head(TOP_HUBS)
-            .index.astype(str)
-        )
-        observed_module = next((module for module, target in mapping.items() if target == ref_module), None)
-        if observed_module is None:
-            observed_hubs: set[str] = set()
-        else:
-            genes = [str(gene) for gene in observed.index[observed == observed_module]]
-            genes.sort(key=lambda gene: (-degree.get(gene, 0), gene))
-            observed_hubs = set(genes[:TOP_HUBS])
-        overlap = len(reference_hubs & observed_hubs)
-        union = reference_hubs | observed_hubs
-        result.append({
-            "repeat": repeat,
-            "split": split,
-            "full_module_id": ref_module,
-            "matched_split_module_id": observed_module,
-            "full_top_hubs": len(reference_hubs),
-            "split_top_hubs": len(observed_hubs),
-            "shared_top_hubs": overlap,
-            "top_hub_overlap_fraction": overlap / len(reference_hubs) if reference_hubs else 0.0,
-            "top_hub_jaccard": overlap / len(union) if union else 1.0,
-        })
-    return result
-
-
-def _distribution_summary(values: pd.Series) -> dict[str, float]:
-    clean = values.dropna().astype(float)
-    return {
-        "mean": float(clean.mean()),
-        "sd": float(clean.std(ddof=1)),
-        "median": float(clean.median()),
-        "p05": float(clean.quantile(0.05)),
-        "p95": float(clean.quantile(0.95)),
-        "min": float(clean.min()),
-        "max": float(clean.max()),
-        "n": int(len(clean)),
-    }
-
-
-def _plot_distributions(repeats: pd.DataFrame, preservation: pd.DataFrame,
-                        hubs: pd.DataFrame, genes: pd.DataFrame,
-                        reference_frequency: pd.DataFrame,
-                        edge_bins: pd.DataFrame) -> list[str]:
-    FIGURES.mkdir(parents=True, exist_ok=True)
-    names: list[str] = []
-    metrics = [
-        ("thresholded_edge_jaccard", "Thresholded edge Jaccard"),
-        ("top_edge_overlap_fraction", "Top-edge overlap (K=5,000)"),
-        ("shared_edge_weight_pearson_r", "Shared-edge weight correlation"),
-        ("best_match_module_jaccard_macro", "Best-match module Jaccard"),
-    ]
-    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
-    for ax, (column, title) in zip(axes.ravel(), metrics):
-        values = repeats[column].dropna().to_numpy(dtype=float)
-        ax.hist(values, bins=20, color="#4778a8", alpha=0.9, edgecolor="white")
-        median = float(np.median(values))
-        ax.axvline(median, color="#c65338", linewidth=1.5, label=f"Median {median:.3f}")
-        ax.set(xlabel="Score", ylabel="Split count", title=title)
-        ax.grid(axis="y", alpha=0.2)
-        ax.legend(frameon=False, fontsize=8)
-    fig.suptitle(f"Network and module stability across {N_REPEATS} stratified half-splits", y=1.01)
-    fig.tight_layout()
-    name = "stability_metric_distributions.png"
-    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    names.append(f"stability/figures/{name}")
-
-    module_summary = preservation.groupby("full_module_id")["jaccard"].median().rename("module_jaccard")
-    hub_summary = hubs.groupby("full_module_id")["top_hub_jaccard"].median().rename("hub_jaccard")
-    summary = pd.concat([module_summary, hub_summary], axis=1).sort_index(
-        key=lambda index: index.map(lambda value: int(value[1:]))
-    )
-    y = np.arange(len(summary))
-    fig, ax = plt.subplots(figsize=(9, max(7, 0.35 * len(summary))))
-    ax.scatter(summary["module_jaccard"], y - 0.12, color="#4778a8", label="Module membership", s=30)
-    ax.scatter(summary["hub_jaccard"], y + 0.12, color="#d57a45", label="Top-15 hubs", s=30)
-    ax.set_yticks(y, summary.index)
-    ax.set_xlim(0, 1)
-    ax.set(xlabel="Median Jaccard across 200 half-networks", ylabel="Full-data module",
-           title="Module preservation and hub consistency")
-    ax.grid(axis="x", alpha=0.25)
-    ax.legend(frameon=False)
-    fig.tight_layout()
-    name = "module_and_hub_preservation.png"
-    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    names.append(f"stability/figures/{name}")
-
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6))
-    frequency = reference_frequency["appearance_frequency"].to_numpy(dtype=float)
-    axes[0].hist(frequency, bins=np.linspace(0, 1, 21), color="#4778a8", edgecolor="white")
-    axes[0].set(xlabel="Fraction of 200 half-networks containing edge", ylabel="Full-data edge count",
-                title="Full-data edge appearance frequency")
-    axes[0].grid(axis="y", alpha=0.2)
-    axes[1].errorbar(edge_bins["strength_bin"], edge_bins["median_frequency"],
-                     yerr=[edge_bins["median_frequency"] - edge_bins["p05_frequency"],
-                           edge_bins["p95_frequency"] - edge_bins["median_frequency"]],
-                     fmt="o-", color="#4778a8", capsize=3)
-    axes[1].set(xlabel="Full-data |r| quintile", ylabel="Half-network appearance frequency",
-                ylim=(0, 1), title="Median recurrence; bars show edge-level 5th–95th percentiles")
-    axes[1].grid(alpha=0.2)
-    fig.tight_layout()
-    name = "edge_recurrence.png"
-    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    names.append(f"stability/figures/{name}")
-
-    assigned = genes.loc[genes["module_full_data"] != "M0", "module_consistency_frequency"]
-    residual = genes.loc[genes["module_full_data"] == "M0", "module_consistency_frequency"]
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
-    for ax, values, title, color in [
-        (axes[0], assigned, "Genes assigned to full-data modules", "#528b72"),
-        (axes[1], residual, "Full-data M0 residual genes", "#8697a8"),
-    ]:
-        ax.hist(values, bins=np.linspace(0, 1, 21), color=color, edgecolor="white")
-        ax.set(xlabel="Fraction of half-networks matching the full-data module", title=title)
-        ax.grid(axis="y", alpha=0.2)
-    axes[0].set_ylabel("Gene count")
-    fig.suptitle("Gene-level module membership consistency")
-    fig.tight_layout()
-    name = "gene_module_consistency.png"
-    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    names.append(f"stability/figures/{name}")
-    return names
-
-
 def run() -> dict[str, Any]:
     expression = pd.read_parquet(PROCESSED / "muscle_logcpm_corrected_top5000.parquet")
     metadata = pd.read_parquet(PROCESSED / "muscle_metadata.parquet")
@@ -475,6 +255,225 @@ def run() -> dict[str, Any]:
     print(json.dumps(summary, indent=2, allow_nan=False), flush=True)
     return summary
 
+
+def _module_matches(reference: pd.Series, observed: pd.Series) -> dict[str, str | None]:
+    """One-to-one maximum-Jaccard mapping from observed modules to full modules."""
+    from scipy.optimize import linear_sum_assignment
+
+    reference_modules = sorted(set(reference) - {"M0"})
+    observed_modules = sorted(set(observed) - {"M0"})
+    if not reference_modules or not observed_modules:
+        return {}
+    ref_sets = {module: set(reference.index[reference == module]) for module in reference_modules}
+    obs_sets = {module: set(observed.index[observed == module]) for module in observed_modules}
+    scores = np.zeros((len(reference_modules), len(observed_modules)), dtype=np.float64)
+    for i, ref_module in enumerate(reference_modules):
+        for j, obs_module in enumerate(observed_modules):
+            union = ref_sets[ref_module] | obs_sets[obs_module]
+            scores[i, j] = len(ref_sets[ref_module] & obs_sets[obs_module]) / len(union) if union else 0.0
+    rows, columns = linear_sum_assignment(-scores)
+    mapping = {module: None for module in observed_modules}
+    for row, column in zip(rows, columns):
+        mapping[observed_modules[column]] = reference_modules[row]
+    return mapping
+
+
+def _preservation_rows(
+    repeat: int,
+    split: str,
+    reference: pd.Series,
+    observed: pd.Series,
+    mapping: dict[str, str | None],
+) -> tuple[list[dict[str, Any]], pd.Series]:
+    rows: list[dict[str, Any]] = []
+    observed_modules = sorted(set(observed) - {"M0"})
+    for ref_module in sorted(set(reference) - {"M0"}, key=lambda value: int(value[1:])):
+        reference_genes = set(reference.index[reference == ref_module])
+        matched = next((module for module, target in mapping.items() if target == ref_module), None)
+        if matched is None:
+            overlap = 0
+            jaccard = precision = recall = 0.0
+            observed_size = 0
+        else:
+            observed_genes = set(observed.index[observed == matched])
+            overlap = len(reference_genes & observed_genes)
+            union = reference_genes | observed_genes
+            jaccard = overlap / len(union) if union else 1.0
+            precision = overlap / len(observed_genes) if observed_genes else 0.0
+            recall = overlap / len(reference_genes) if reference_genes else 0.0
+            observed_size = len(observed_genes)
+        rows.append({
+            "repeat": repeat,
+            "split": split,
+            "full_module_id": ref_module,
+            "matched_split_module_id": matched,
+            "full_module_size": len(reference_genes),
+            "split_module_size": observed_size,
+            "overlap_genes": overlap,
+            "jaccard": float(jaccard),
+            "precision": float(precision),
+            "recall": float(recall),
+            "preserved_jaccard_ge_0_5": bool(jaccard >= PRESERVATION_JACCARD_THRESHOLD),
+        })
+    mapped_labels = observed.map(
+        lambda module: mapping.get(module) if module != "M0" else "M0"
+    ).fillna("UNMATCHED")
+    return rows, mapped_labels
+
+
+def _hub_rows(
+    repeat: int,
+    split: str,
+    reference_membership: pd.DataFrame,
+    observed: pd.Series,
+    mapping: dict[str, str | None],
+    edges: pd.DataFrame,
+) -> list[dict[str, Any]]:
+    degree = _within_module_degree(edges, observed)
+    result = []
+    ref_index = reference_membership.set_index("gene_id")
+    for ref_module in sorted(set(reference_membership["module_id"]) - {"M0"}, key=lambda value: int(value[1:])):
+        reference_hubs = set(
+            ref_index.loc[ref_index["module_id"] == ref_module]
+            .sort_values(["within_module_degree", "gene_id"], ascending=[False, True], kind="mergesort")
+            .head(TOP_HUBS)
+            .index.astype(str)
+        )
+        observed_module = next((module for module, target in mapping.items() if target == ref_module), None)
+        if observed_module is None:
+            observed_hubs: set[str] = set()
+        else:
+            genes = [str(gene) for gene in observed.index[observed == observed_module]]
+            genes.sort(key=lambda gene: (-degree.get(gene, 0), gene))
+            observed_hubs = set(genes[:TOP_HUBS])
+        overlap = len(reference_hubs & observed_hubs)
+        union = reference_hubs | observed_hubs
+        result.append({
+            "repeat": repeat,
+            "split": split,
+            "full_module_id": ref_module,
+            "matched_split_module_id": observed_module,
+            "full_top_hubs": len(reference_hubs),
+            "split_top_hubs": len(observed_hubs),
+            "shared_top_hubs": overlap,
+            "top_hub_overlap_fraction": overlap / len(reference_hubs) if reference_hubs else 0.0,
+            "top_hub_jaccard": overlap / len(union) if union else 1.0,
+        })
+    return result
+
+
+def _within_module_degree(edges: pd.DataFrame, labels: pd.Series) -> dict[str, int]:
+    degree: Counter[str] = Counter()
+    positive = edges.loc[edges["r"] >= THRESHOLD]
+    for row in positive.itertuples(index=False):
+        module_a = labels.loc[str(row.gene_1)]
+        module_b = labels.loc[str(row.gene_2)]
+        if module_a == module_b and module_a != "M0":
+            degree[str(row.gene_1)] += 1
+            degree[str(row.gene_2)] += 1
+    return dict(degree)
+
+
+def _plot_distributions(repeats: pd.DataFrame, preservation: pd.DataFrame,
+                        hubs: pd.DataFrame, genes: pd.DataFrame,
+                        reference_frequency: pd.DataFrame,
+                        edge_bins: pd.DataFrame) -> list[str]:
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    names: list[str] = []
+    metrics = [
+        ("thresholded_edge_jaccard", "Thresholded edge Jaccard"),
+        ("top_edge_overlap_fraction", "Top-edge overlap (K=5,000)"),
+        ("shared_edge_weight_pearson_r", "Shared-edge weight correlation"),
+        ("best_match_module_jaccard_macro", "Best-match module Jaccard"),
+    ]
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+    for ax, (column, title) in zip(axes.ravel(), metrics):
+        values = repeats[column].dropna().to_numpy(dtype=float)
+        ax.hist(values, bins=20, color="#4778a8", alpha=0.9, edgecolor="white")
+        median = float(np.median(values))
+        ax.axvline(median, color="#c65338", linewidth=1.5, label=f"Median {median:.3f}")
+        ax.set(xlabel="Score", ylabel="Split count", title=title)
+        ax.grid(axis="y", alpha=0.2)
+        ax.legend(frameon=False, fontsize=8)
+    fig.suptitle(f"Network and module stability across {N_REPEATS} stratified half-splits", y=1.01)
+    fig.tight_layout()
+    name = "stability_metric_distributions.png"
+    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    names.append(f"stability/figures/{name}")
+
+    module_summary = preservation.groupby("full_module_id")["jaccard"].median().rename("module_jaccard")
+    hub_summary = hubs.groupby("full_module_id")["top_hub_jaccard"].median().rename("hub_jaccard")
+    summary = pd.concat([module_summary, hub_summary], axis=1).sort_index(
+        key=lambda index: index.map(lambda value: int(value[1:]))
+    )
+    y = np.arange(len(summary))
+    fig, ax = plt.subplots(figsize=(9, max(7, 0.35 * len(summary))))
+    ax.scatter(summary["module_jaccard"], y - 0.12, color="#4778a8", label="Module membership", s=30)
+    ax.scatter(summary["hub_jaccard"], y + 0.12, color="#d57a45", label="Top-15 hubs", s=30)
+    ax.set_yticks(y, summary.index)
+    ax.set_xlim(0, 1)
+    ax.set(xlabel="Median Jaccard across 200 half-networks", ylabel="Full-data module",
+           title="Module preservation and hub consistency")
+    ax.grid(axis="x", alpha=0.25)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    name = "module_and_hub_preservation.png"
+    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    names.append(f"stability/figures/{name}")
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6))
+    frequency = reference_frequency["appearance_frequency"].to_numpy(dtype=float)
+    axes[0].hist(frequency, bins=np.linspace(0, 1, 21), color="#4778a8", edgecolor="white")
+    axes[0].set(xlabel="Fraction of 200 half-networks containing edge", ylabel="Full-data edge count",
+                title="Full-data edge appearance frequency")
+    axes[0].grid(axis="y", alpha=0.2)
+    axes[1].errorbar(edge_bins["strength_bin"], edge_bins["median_frequency"],
+                     yerr=[edge_bins["median_frequency"] - edge_bins["p05_frequency"],
+                           edge_bins["p95_frequency"] - edge_bins["median_frequency"]],
+                     fmt="o-", color="#4778a8", capsize=3)
+    axes[1].set(xlabel="Full-data |r| quintile", ylabel="Half-network appearance frequency",
+                ylim=(0, 1), title="Median recurrence; bars show edge-level 5th–95th percentiles")
+    axes[1].grid(alpha=0.2)
+    fig.tight_layout()
+    name = "edge_recurrence.png"
+    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    names.append(f"stability/figures/{name}")
+
+    assigned = genes.loc[genes["module_full_data"] != "M0", "module_consistency_frequency"]
+    residual = genes.loc[genes["module_full_data"] == "M0", "module_consistency_frequency"]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
+    for ax, values, title, color in [
+        (axes[0], assigned, "Genes assigned to full-data modules", "#528b72"),
+        (axes[1], residual, "Full-data M0 residual genes", "#8697a8"),
+    ]:
+        ax.hist(values, bins=np.linspace(0, 1, 21), color=color, edgecolor="white")
+        ax.set(xlabel="Fraction of half-networks matching the full-data module", title=title)
+        ax.grid(axis="y", alpha=0.2)
+    axes[0].set_ylabel("Gene count")
+    fig.suptitle("Gene-level module membership consistency")
+    fig.tight_layout()
+    name = "gene_module_consistency.png"
+    fig.savefig(FIGURES / name, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    names.append(f"stability/figures/{name}")
+    return names
+
+
+def _distribution_summary(values: pd.Series) -> dict[str, float]:
+    clean = values.dropna().astype(float)
+    return {
+        "mean": float(clean.mean()),
+        "sd": float(clean.std(ddof=1)),
+        "median": float(clean.median()),
+        "p05": float(clean.quantile(0.05)),
+        "p95": float(clean.quantile(0.95)),
+        "min": float(clean.min()),
+        "max": float(clean.max()),
+        "n": int(len(clean)),
+    }
 
 if __name__ == "__main__":
     run()
