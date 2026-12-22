@@ -22,3 +22,14 @@ __pycache__/
 *.log
 .idea/
 .vscode/
+
+# Keep regenerated GTEx outputs local
+/src/processed/
+/paper/extended_analysis/results/
+/paper/analysis/mplconfig/
+/paper/.mplcache/
+/paper/figures/
+/paper/supplement/
+/paper/analysis/equal_edge_count_comparison.json
+/paper/analysis/manuscript_revision_results.json
+/paper/analysis/sample_qc_check.csv
