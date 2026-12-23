@@ -1,4 +1,4 @@
-# Direct dependencies for the analysis pipeline, verification scripts, and app.
+# Direct dependencies for the analysis pipeline and verification scripts.
 # Jupyter, IPython, and editor packages are supplied by the user's notebook/IDE environment.
 numpy==2.5.3
 pandas==3.0.6
