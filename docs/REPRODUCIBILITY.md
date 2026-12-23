@@ -31,7 +31,7 @@ Download the following files from the [GTEx Portal](https://gtexportal.org/home/
 python src/pipeline/run_pipeline.py
 ```
 
-The [runner](../src/pipeline/run_pipeline.py) processes the samples, builds Pearson and Spearman networks, identifies modules, tests enrichment, compares stability across repeated sample splits, and generates figures. The resampling stages can take considerable time. The last verification step starts a temporary server on localhost to test the existing explorer alongside the figures.
+The [runner](../src/pipeline/run_pipeline.py) processes the samples, builds Pearson and Spearman networks, identifies modules, tests enrichment, compares stability across repeated sample splits, and generates figures. The resampling stages can take considerable time. The last verification step checks the seven figures and their hashes against the generated manifest. It writes the report to `src/processed/figures_verification.json`.
 
 Keep verification enabled on a fresh run. The [final results stage](../src/pipeline/final_scientific_lock.py) reads verification reports from both stability analyses and the method comparison. Using `--skip-verification` can leave those reports missing or stale.
 

@@ -28,7 +28,7 @@ STAGES = [
     "pipeline/final_scientific_lock.py",
     "verification/verify_final_scientific_lock.py",
     "pipeline/final_figures.py",
-    "verification/verify_app_and_figures.py",
+    "verification/verify_figures.py",
 ]
 
 
