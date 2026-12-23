@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 from scipy.stats import zscore
 from sklearn.metrics import adjusted_rand_score
-from common import load, design, OUT, PROCESSED, BATCH, DATE
+
+from analysis.batch_common import BATCH, DATE, OUT, design, load
+from shared.paths import PROCESSED
 
 
 def check_scores(raw, members, meta, ann):

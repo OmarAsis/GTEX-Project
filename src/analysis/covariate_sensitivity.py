@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 from scipy.stats import hypergeom, false_discovery_control
 from sklearn.metrics import adjusted_rand_score
-from common import load, design, BASE, EXTRA, OUT, PROCESSED
+
+from analysis.batch_common import BASE, EXTRA, OUT, design, load
+from shared.paths import PROCESSED
 
 
 def adjust(raw, design_matrix):
@@ -87,6 +89,7 @@ def main(pilot):
     assert old.index.equals(saved.index) and np.allclose(old,saved,atol=1e-10,rtol=0)
     assert (a == members.module_id).all()
     m = pd.DataFrame(dict(symbol=members.symbol,original=a,expanded=b))
+    OUT.mkdir(parents=True, exist_ok=True)
     m.to_csv(OUT/'membership.csv',index_label='gene_id')
     edges = pd.concat([old.rename('original_r'),new.rename('expanded_r')],axis=1)
     edges.to_csv(OUT/'edge_union.csv.gz',compression={'method':'gzip','mtime':0})

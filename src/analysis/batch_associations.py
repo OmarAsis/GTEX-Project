@@ -3,7 +3,8 @@ import json
 import numpy as np
 import pandas as pd
 from scipy.stats import t, false_discovery_control
-from common import load, OUT, BATCH, DATE, design
+
+from analysis.batch_common import BATCH, DATE, OUT, design, load
 
 PANELS = {'M015':['PRSS1','CLPS','PNLIP','CELA3A'], 'M012':['KRT4','KRT13']}
 SOURCES = [('Pancreas','M015'),('Esophagus','M012'),('Esophagus - Mucosa','M012')]
@@ -48,6 +49,7 @@ def main():
             genes.append(dict(module=module,gene=gene,gene_id=ids[gene],nonzero=int((expr[gene]>0).sum()),
                               mean=expr[gene].mean(),sd=expr[gene].std(),median=expr[gene].median(),
                               score_correlation=expr[gene].corr(sample[module])))
+    OUT.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(genes).to_csv(OUT/'markers.csv',index=False)
     d = meta.dropna(subset=[BATCH,DATE]).copy()
     assert d.groupby(BATCH)[DATE].nunique().max()==1

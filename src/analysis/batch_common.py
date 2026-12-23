@@ -1,13 +1,10 @@
-"""Read-only access to locked data. All paths are relative to this file."""
-from pathlib import Path
+"""Load the fixed cohort and build design matrices for sensitivity analyses."""
 import numpy as np
 import pandas as pd
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-PROCESSED = ROOT / 'src/processed'
-OUT = HERE / 'results'
-OUT.mkdir(exist_ok=True)
+from shared.paths import DATA, PROCESSED
+
+OUT = PROCESSED / "batch_covariates"
 BATCH, DATE = 'SMGEBTCH', 'SMGEBTCHD'
 BASE = ['SMNTRNRT', 'SMEXNCRT', 'SEX']
 EXTRA = ['SMRIN', 'SMTSISCH']
@@ -19,7 +16,7 @@ def load():
     members = pd.read_parquet(PROCESSED / 'module_membership_louvain_res1.0.parquet').set_index('gene_id')
     assert locked.shape == (5000, 803) and raw.columns.equals(locked.columns)
     assert members.index.equals(locked.index) and members.symbol.nunique() == 5000
-    prefix = ROOT / 'data/GTEx_Analysis_v8_Annotations'
+    prefix = DATA / 'GTEx_Analysis_v8_Annotations'
     ann = pd.read_csv(f'{prefix}_SampleAttributesDS.txt', sep='\t', index_col='SAMPID',
                       usecols=['SAMPID','SMTS','SMTSD','SMAFRZE','SMCENTER',BATCH,DATE]+BASE[:2]+EXTRA)
     ann = ann.loc[ann.SMAFRZE == 'RNASEQ'].copy()

@@ -1,30 +1,25 @@
-# Batch associations and expanded covariate analysis
+# Batch associations and sensitivity to covariate adjustment
 
-These scripts reproduce Figures 6 and 7 and Tables S8 and S9 of the manuscript. All analyses read the existing project inputs. They write only under `paper/`. The analysis uses the full muscle cohort and does not rerun the 100 sample splits.
+These optional analyses use the 803 skeletal-muscle samples and the same 5,000 genes as the primary pipeline. They measure how batch composition relates to marker scores and how extra covariates affect the network. They do not repeat the 100 sample splits.
 
-## Reproduction
+## Run the analyses
 
-Run from the repository root using the project's scientific Python environment. The tested environment was Python 3.14.7 with NumPy 2.5.3, pandas 3.0.6, SciPy 1.18.1, NetworkX 3.7, scikit-learn 1.9.1, PyArrow 26.0.0, Matplotlib 3.11.2 and Pillow 12.3.0. The versions are pinned in the project’s `requirements.txt`. Keep assertions enabled. The pilot fits both models on 100 genes. It does not replace the full results.
+Complete the [primary pipeline](REPRODUCIBILITY.md) first. Keep the two GTEx annotation files in `data/` and the generated matrices, module assignments, Pearson edges and enrichment results in `src/processed/`.
+
+For the full covariate analysis, use the archived `Enrichr.GO_Biological_Process_2023.gmt` in `~/.cache/gseapy/`, or set `GMT_DIR` to its directory. The script checks its SHA-256 against `enrichment/enrichment_analysis.json`. The batch analysis and the optional 100-gene pilot can run without the GMT file.
+
+Run these commands from the project root with the project environment activated. Keep Python assertions enabled. The first command checks a subset without writing results. Run both full analyses before the independent checks.
 
 ```sh
-.venv/bin/python -B paper/extended_analysis/covariates.py --check
-.venv/bin/python -B paper/extended_analysis/covariates.py
-.venv/bin/python -B paper/extended_analysis/markers.py
-.venv/bin/python -B paper/extended_analysis/verify.py
-.venv/bin/python -B paper/extended_analysis/figures.py
+PYTHONPATH=src python -m analysis.covariate_sensitivity --check
+PYTHONPATH=src python -m analysis.covariate_sensitivity
+PYTHONPATH=src python -m analysis.batch_associations
+PYTHONPATH=src python -m verification.verify_batch_covariates
 ```
-
-Use the original project directories and the following inputs.
-
-- `data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt` and `data/GTEx_Analysis_v8_Annotations_SubjectPhenotypesDS.txt`. Use the v8 files from the [GTEx Portal](https://gtexportal.org/home/downloads/adult-gtex/).
-- Under `src/processed/`, use `muscle_logcpm_filtered.parquet`, `muscle_logcpm_corrected_top5000.parquet`, `network_edges_pearson_abs0.65.parquet`, `module_membership_louvain_res1.0.parquet`, `enrichment/enrichment_analysis.json` and `enrichment/module_enrichment_all_tests.parquet`. See the project's `docs/REPRODUCIBILITY.md` for the original pipeline. No GCT reread is required for these extensions.
-- For enrichment, provide the archived `Enrichr.GO_Biological_Process_2023.gmt` under `~/.cache/gseapy/`, or set `GMT_DIR` to the directory containing it. The file is not redistributed. The analysis checks SHA-256 against the original enrichment manifest (e9721c404d0b6b17a3bd59924f410b88689836c094e503becfbad5b170a09632). A changed library will fail this check. The batch analysis is independent of the GMT file.
-
-The code release reproduces the analyses and figures. Page layout files are separate.
 
 ## Batch comparison
 
-The [Nieuwenhuis et al. study](https://pmc.ncbi.nlm.nih.gov/articles/PMC7176728/) motivated the panels. For each of the 803 unique donors, average the sample-standardized log1p(CPM) values for PRSS1, CLPS, PNLIP and CELA3A (M015) or KRT4 and KRT13 (M012). Each gene is centered and scaled across muscle samples with sample SD before regression. The panel average is not standardized a second time. Other genes listed in Table S5 are descriptive.
+The [Nieuwenhuis et al. study](https://pmc.ncbi.nlm.nih.gov/articles/PMC7176728/) motivated the panels. For each of the 803 unique donors, average the sample-standardized log1p(CPM) values for PRSS1, CLPS, PNLIP and CELA3A (M015) or KRT4 and KRT13 (M012). Each gene is centered and scaled across muscle samples with sample SD before regression. The panel average is not standardized a second time.
 
 Use RNASEQ rows only. An ID or date match requires at least one annotated pancreas or esophagus sample with that key. A donor match is not required. The primary esophagus comparison includes all three subsites. The mucosa check uses SMTSD. One muscle sample lacks both fields and remains in scoring and both networks. Unknown source keys are ignored, so an unrecorded match is possible. The [v8 dictionary](https://www.ncbi.nlm.nih.gov/projects/gap/cgi-bin/GetListOfAllObjects.cgi?object_type=variable&study_id=phs000424.v8.p2) describes SMGEBTCHD as a batch date. It may differ from sequencing date.
 
@@ -36,11 +31,11 @@ Check sensitivity by adding log total RNASEQ group size, excluding 2012 after ob
 
 The model regresses each gene's log1p(CPM) on an intercept, SMNTRNRT, SMEXNCRT, SEX (code 1 indicator) and DTHHRDY (missing level for 12 donors). The expanded design adds AGE as six bands, linear SMRIN and linear SMTSISCH, with no missing values for these three fields. Factors drop one reference level. Nonconstant predictors are standardized. Effects are additive with no interactions. Restore the gene mean to each residual vector. Holding the original 5,000 genes fixed isolates sensitivity to adjustment, conditional on the initial selection.
 
-Use absolute Pearson r ≥ 0.65 for the edge set and positive r ≥ 0.65 for weighted Louvain with seed 42 and resolution 1.0. Label groups with fewer than 10 genes M0. All-gene ARI treats M0 as a single label. Also report ARI on genes assigned in both models. Rank edges by absolute r and divide top-k intersection by k. Every tested k is below both edge counts. Independently maximize membership Jaccard per module in each direction, allowing repeated matches. Expanded labels begin with E. Test the 2,755 GO BP terms with 5–500 of the 5,000 background symbols, using one-sided hypergeometric tests. Apply Benjamini–Hochberg across all 118,465 model-module-term combinations before filtering to q < 0.05 and overlap ≥ 3. This test family differs from the manuscript's Pearson versus Spearman analysis.
+Use absolute Pearson r ≥ 0.65 for the edge set and positive r ≥ 0.65 for weighted Louvain with seed 42 and resolution 1.0. Label groups with fewer than 10 genes M0. All-gene ARI treats M0 as a single label. Also report ARI on genes assigned in both models. Rank edges by absolute r and divide top-k intersection by k. Every tested k is below both edge counts. Independently maximize membership Jaccard per module in each direction, allowing repeated matches. Expanded labels begin with E. Test the 2,755 GO BP terms with 5–500 of the 5,000 background symbols, using one-sided hypergeometric tests. Apply Benjamini–Hochberg across all 118,465 model-module-term combinations before filtering to q < 0.05 and overlap ≥ 3. This test family differs from the primary pipeline’s Pearson versus Spearman comparison.
 
 ## Output guide
 
-All tables are under `results/`. The two PNGs go in `paper/figures/`.
+The scripts write to `src/processed/batch_covariates/`. Keep `sample_scores.csv` local because it contains sample identifiers and expression values.
 
 | Output | Contents |
 |---|---|
@@ -53,6 +48,5 @@ All tables are under `results/`. The two PNGs go in `paper/figures/`.
 | edge_union.csv.gz | Signed correlations for retained pairs. A blank means that model did not retain the pair. |
 | membership.csv, module_matches.csv | Per-gene labels, module sizes and matches in both directions, leading significant GO terms |
 | go_bp_tests.parquet | All tests including zero overlaps, raw P and adjusted q |
-| 08_marker_scores.png, 09_module_comparison.png | Empirical score distributions and paired module comparisons |
 
 The original refit must reproduce expression, signed edges and module labels. The separate verification script uses partial regression for the four primary estimates and standard errors, projects the added covariates off the original design to reconstruct every expanded edge, and checks the two flagged memberships, ARI and all 57,855 baseline GO overlaps and P values against saved results. Expected results include 23,429 expanded edges, 22,911 shared edges, 4,862 shared top-5,000 pairs and 22 expanded modules.

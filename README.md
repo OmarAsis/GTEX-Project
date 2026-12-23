@@ -22,3 +22,14 @@ Use `src/processed/final_method_results.csv` to compare the two halves of each s
 ## Local data
 
 Keep sample-level inputs and generated results out of version control. The pipeline reads the GTEx files from `data/` and writes to `src/processed/`. Both locations are covered by the repository’s ignore rules for data files.
+
+## Batch and covariate checks
+
+The [batch and covariate guide](docs/BATCH_COVARIATES.md) explains how to reproduce the marker-score associations, refit the network with additional covariates, and verify both analyses. The results go to `src/processed/batch_covariates/`.
+
+| Output | Reference result |
+| --- | --- |
+| `associations.csv` | Adjusted marker-score differences by batch ID of 1.22 for pancreas and 1.21 for esophagus |
+| `network.json` | 22,911 shared edges and 4,862 shared top-5,000 pairs |
+
+Batch associations alone cannot establish the origin of sequencing reads.
